@@ -1,5 +1,5 @@
 [project]
-name = "classy"
+name = "mochi_classy"
 dynamic=["version"]
 description="Python interface to the Cosmological Boltzmann code CLASS"
 authors = [
