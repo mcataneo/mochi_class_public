@@ -119,7 +119,7 @@ int get_gravity_coefficients_smg(
     *c14 = pvecback[pba->index_bg_A14_smg];
     *c15 = pvecback[pba->index_bg_A15_smg];
     *c16 = pvecback[pba->index_bg_A16_smg];
-    *res_p = -a*(Hp + a*H);
+    *res_p = -a*(Hp + a*H*H);
     *cD_p  = pvecback[pba->index_bg_kinetic_D_prime_smg];
     *cB_p  = pvecback[pba->index_bg_braiding_prime_smg];
     *cM_p  = pvecback[pba->index_bg_mpl_running_prime_smg];
@@ -360,10 +360,11 @@ int perturbations_define_indices_pt_smg(
   int qs_array_smg[] = _VALUES_QS_SMG_FLAGS_;
 
   /* scalar field: integration indices are assigned only if fd (0) */
-  if ((qs_array_smg[ppw->approx[ppw->index_ap_qs_smg]] == 0) || (ppw->approx[ppw->index_ap_gr_smg] == (int)gr_smg_off)) {
-    class_define_index(ppv->index_pt_x_smg,_TRUE_,*index_pt,1); /* dynamical scalar field perturbation */
-    class_define_index(ppv->index_pt_x_prime_smg,_TRUE_,*index_pt,1); /* dynamical scalar field velocity */
-  }
+  int is_fd_smg = (qs_array_smg[ppw->approx[ppw->index_ap_qs_smg]] == 0);
+  ppv->index_pt_x_smg = -1;
+  ppv->index_pt_x_prime_smg = -1;
+  class_define_index(ppv->index_pt_x_smg,is_fd_smg,*index_pt,1); /* dynamical scalar field perturbation */
+  class_define_index(ppv->index_pt_x_prime_smg,is_fd_smg,*index_pt,1); /* dynamical scalar field velocity */
 
   return _SUCCESS_;
 }
@@ -1100,7 +1101,7 @@ int perturbations_derivs_smg(
       "asked for scalar field AND Newtonian gauge. Not yet implemented");
 
   //make sure that second order equations are being used
-  if ((qs_array_smg[ppw->approx[ppw->index_ap_qs_smg]] == 0) || (ppw->approx[ppw->index_ap_gr_smg] == (int)gr_smg_off)) {
+  if (qs_array_smg[ppw->approx[ppw->index_ap_qs_smg]] == 0) {
 
     /** ---> scalar field velocity */
     dy[pv->index_pt_x_smg] =  pvecmetric[ppw->index_mt_x_prime_smg];
@@ -1277,7 +1278,7 @@ int perturbations_get_approximation_qs_smg(
      * Input: arrays with time, slope and approximation schemes
      * Output: arrays with time and approximation scheme corrected with the slope
      **/
-    correct_with_slope_qs_smg(
+    class_call_except(correct_with_slope_qs_smg(
             ppr,
             pba,
             ppt,
@@ -1287,7 +1288,7 @@ int perturbations_get_approximation_qs_smg(
             slope_array,
             approx_array,
             size_array
-            );
+            ), ppt->error_message, ppt->error_message, free(slope_array));
 
     free(slope_array);
 
@@ -2268,55 +2269,36 @@ int correct_with_slope_qs_smg(
                               int size_array
                               ) {
 
-  double * pvecback;
+  double *pvecback;
   int first_index_back;
-  int i, j, count;
+  int i;
+  class_alloc(pvecback, pba->bg_size*sizeof(double), ppt->error_message);
   for (i = 1; i < size_array; i++) {
     if ((approx_array[i-1] == 0) && (approx_array[i] == 1)) {
-
-      // Routine to calculate the time interval necessary to relax the oscillations
-      class_alloc(pvecback,pba->bg_size*sizeof(double),ppt->error_message);
-      class_call(background_at_tau(pba,
-                                   tau_array[i],
-                                   short_info,
-                                   inter_normal,
-                                   &first_index_back,
-                                   pvecback),
-                 pba->error_message,
-                 ppt->error_message);
-
-      double a_final = pvecback[pba->index_bg_a] * pow(ppr->eps_s_qs_smg, -1./slope_array[i]);
-      double tau_final;
-
-      class_call(background_tau_of_z(pba,
-                                     1./a_final-1.,
-                                     &tau_final),
-                 pba->error_message,
-                 ppt->error_message);
-
-      double delta_tau = tau_final - tau_array[i];
-
-      // Adjust time and approx to take into account the oscillations
-      double next_tau;
-      if (i+1<size_array) {
-        next_tau = tau_array[i+1];
-      }
-      else {
-        next_tau = tau_end;
-      }
-
-      if (tau_array[i] + delta_tau < next_tau) {
-        tau_array[i] += delta_tau;
-      }
-      else {
+      if (!(slope_array[i] > 0.)) {
         approx_array[i] = 0;
+        continue;
       }
-
-      free(pvecback);
+      class_call_except(background_at_tau(pba, tau_array[i], short_info,
+                                          inter_normal, &first_index_back, pvecback),
+                        pba->error_message, ppt->error_message, free(pvecback));
+      double a_final = pvecback[pba->index_bg_a] * pow(ppr->eps_s_qs_smg, -1./slope_array[i]);
+      double z_final = 1./a_final - 1.;
+      if (!isfinite(z_final) || z_final <= pba->z_table[pba->bt_size-1] ||
+          z_final >= pba->z_table[0]) {
+        approx_array[i] = 0;
+        continue;
+      }
+      double tau_final;
+      class_call_except(background_tau_of_z(pba, z_final, &tau_final),
+                        pba->error_message, ppt->error_message, free(pvecback));
+      double next_tau = (i+1 < size_array) ? tau_array[i+1] : tau_end;
+      if (tau_final < next_tau) tau_array[i] = tau_final;
+      else approx_array[i] = 0;
     }
   }
-
-        return _SUCCESS_;
+  free(pvecback);
+  return _SUCCESS_;
 
 }
 
@@ -2594,7 +2576,7 @@ int perturbations_adiabatic_ic_smg(
 
   /* TODO_EB: revisit initial conditions for beyond horndeski and oscillations */
 
-  if ((qs_array_smg[ppw->approx[ppw->index_ap_qs_smg]] == 0) || (ppw->approx[ppw->index_ap_gr_smg] == (int)gr_smg_off)) {
+  if (qs_array_smg[ppw->approx[ppw->index_ap_qs_smg]] == 0) {
 
     /* Initial conditions for the *dynamical* scalar field in the adiabatic mode
     * 1) gravitating_attr: Self-consistent Gravitating Attractor
@@ -3155,7 +3137,7 @@ int perturbations_isocurvature_cdm_ic_smg(
   int qs_array_smg[] = _VALUES_QS_SMG_FLAGS_;
 
   //only set ICs for smg if have smg, we are in exernal field attractor and we are *not* quasi-static
-  if((ppt->pert_initial_conditions_smg==ext_field_attr) && ((qs_array_smg[ppw->approx[ppw->index_ap_qs_smg]] == 0) || (ppw->approx[ppw->index_ap_gr_smg] == (int)gr_smg_off))) {
+  if((ppt->pert_initial_conditions_smg==ext_field_attr) && (qs_array_smg[ppw->approx[ppw->index_ap_qs_smg]] == 0)) {
     /* TODO_EB: revisit isocurvature initial conditions for beyond horndeski and oscillations */
 
     double coeff_isocurv_smg;
@@ -3240,7 +3222,7 @@ int perturbations_isocurvature_b_ic_smg(
   int qs_array_smg[] = _VALUES_QS_SMG_FLAGS_;
 
   //only set ICs for smg if have smg, we are in exernal field attractor and we are *not* quasi-static
-  if((ppt->pert_initial_conditions_smg==ext_field_attr) && ((qs_array_smg[ppw->approx[ppw->index_ap_qs_smg]] == 0) || (ppw->approx[ppw->index_ap_gr_smg] == (int)gr_smg_off))) {
+  if((ppt->pert_initial_conditions_smg==ext_field_attr) && (qs_array_smg[ppw->approx[ppw->index_ap_qs_smg]] == 0)) {
     /* TODO_EB: revisit isocurvature initial conditions for beyond horndeski and oscillations */
     double coeff_isocurv_smg;
 
@@ -3329,7 +3311,7 @@ int perturbations_isocurvature_urd_ic_smg(
   int qs_array_smg[] = _VALUES_QS_SMG_FLAGS_;
 
   //only set ICs for smg if have smg, we are in exernal field attractor and we are *not* quasi-static
-  if((ppt->pert_initial_conditions_smg==ext_field_attr) && ((qs_array_smg[ppw->approx[ppw->index_ap_qs_smg]] == 0) || (ppw->approx[ppw->index_ap_gr_smg] == (int)gr_smg_off))) {
+  if((ppt->pert_initial_conditions_smg==ext_field_attr) && (qs_array_smg[ppw->approx[ppw->index_ap_qs_smg]] == 0)) {
 
     /* TODO_EB: revisit isocurvature initial conditions for beyond horndeski and oscillations */
     double coeff_isocurv_smg;
@@ -3435,7 +3417,7 @@ int perturbations_isocurvature_urv_ic_smg(
   int qs_array_smg[] = _VALUES_QS_SMG_FLAGS_;
 
   //only set ICs for smg if have smg, we are in exernal field attractor and we are *not* quasi-static
-  if((pba->has_smg == _TRUE_)&&(ppt->pert_initial_conditions_smg==ext_field_attr) && ((qs_array_smg[ppw->approx[ppw->index_ap_qs_smg]] == 0) || (ppw->approx[ppw->index_ap_gr_smg] == (int)gr_smg_off))) {
+  if((pba->has_smg == _TRUE_)&&(ppt->pert_initial_conditions_smg==ext_field_attr) && (qs_array_smg[ppw->approx[ppw->index_ap_qs_smg]] == 0)) {
     /* TODO_EB: revisit isocurvature initial conditions for beyond horndeski and oscillations */
 
     double coeff_isocurv_smg;

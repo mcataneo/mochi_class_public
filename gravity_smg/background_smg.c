@@ -1176,6 +1176,7 @@ int background_solve_smg(
 
 		//A12'
 		d_over_dtau = factor*pvecback_derivs[pba->index_bg_A12_smg];
+		copy_to_background_table_smg(pba, i, pba->index_bg_A12_prime_smg, d_over_dtau);
 
 		//A13'
 		d_over_dtau = factor*pvecback_derivs[pba->index_bg_A13_smg];

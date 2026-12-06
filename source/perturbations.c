@@ -4691,15 +4691,18 @@ int perturbations_vector_init(
           if (ppt->perturbations_verbose>2)
               fprintf(stdout,"Mode k=%e: switch off gr approximation at tau=%e\n",k,tau);
 
-          /** -  QS ICs at z_gr_smg */
-          class_call(
-            get_x_x_prime_qs_smg(
-              ppr, pba, ppt, ppw, k,
-              &ppv->y[ppv->index_pt_x_smg],
-              &ppv->y[ppv->index_pt_x_prime_smg]
-            ),
-          ppt->error_message,
-          ppt->error_message);
+          int qs_array_smg[] = _VALUES_QS_SMG_FLAGS_;
+          if (qs_array_smg[ppw->approx[ppw->index_ap_qs_smg]] == 0) {
+            /** -  QS ICs at z_gr_smg */
+            class_call(
+              get_x_x_prime_qs_smg(
+                ppr, pba, ppt, ppw, k,
+                &ppv->y[ppv->index_pt_x_smg],
+                &ppv->y[ppv->index_pt_x_prime_smg]
+              ),
+            ppt->error_message,
+            ppt->error_message);
+          }
 
           /* photons */
 
